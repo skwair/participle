@@ -108,7 +108,7 @@ func (p *parseContext) MaybeUpdateError(err error) {
 // It could already be the deepest error in the branch (only if deeper than current parent context deepest),
 // or it could be "err", the latest error on the branch (even if same depth; the lexer holds the position).
 func (p *parseContext) Stop(err error, branch *parseContext) bool {
-	if branch.deepestErrorDepth > p.deepestErrorDepth {
+	if branch.deepestErrorDepth > p.deepestErrorDepth && branch.deepestErrorDepth > branch.PeekingLexer.Cursor() {
 		p.deepestError = branch.deepestError
 		p.deepestErrorDepth = branch.deepestErrorDepth
 	} else if branch.PeekingLexer.Cursor() >= p.deepestErrorDepth {
