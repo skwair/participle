@@ -269,7 +269,9 @@ func (g *group) Parse(ctx *parseContext, parent reflect.Value) (out []reflect.Va
 		if err != nil {
 			ctx.MaybeUpdateError(err)
 			// Optional part failed to match.
-			if ctx.Stop(err, branch) {
+			stopped := ctx.Stop(err, branch)
+			ctx.Release(branch)
+			if stopped {
 				out = append(out, v...) // Try to return as much of the parse tree as possible
 				return out, err
 			}
@@ -277,6 +279,7 @@ func (g *group) Parse(ctx *parseContext, parent reflect.Value) (out []reflect.Va
 		}
 		out = append(out, v...)
 		ctx.Accept(branch)
+		ctx.Release(branch)
 		if v == nil {
 			break
 		}
@@ -311,6 +314,7 @@ func (l *lookaheadGroup) Parse(ctx *parseContext, parent reflect.Value) (out []r
 	// Create a branch to avoid advancing the parser as any match will be discarded
 	branch := ctx.Branch()
 	out, err = l.expr.Parse(branch, parent)
+	ctx.Release(branch)
 	matchedLookahead := err == nil && out != nil
 	expectingMatch := !l.negative
 	if matchedLookahead != expectingMatch {
@@ -349,6 +353,7 @@ func (d *disjunction) Parse(ctx *parseContext, parent reflect.Value) (out []refl
 				firstValues = value
 				deepestError = branch.Cursor()
 			}
+			ctx.Release(branch)
 		} else if value != nil {
 			bt := branch.RawPeek()
 			ct := ctx.RawPeek()
@@ -356,7 +361,10 @@ func (d *disjunction) Parse(ctx *parseContext, parent reflect.Value) (out []refl
 				panic(Errorf(bt.Pos, "branch %s was accepted but did not progress the lexer at %s (%q)", a, bt.Pos, bt.Value))
 			}
 			ctx.Accept(branch)
+			ctx.Release(branch)
 			return value, nil
+		} else {
+			ctx.Release(branch)
 		}
 	}
 	if firstError != nil {
@@ -416,7 +424,7 @@ func (c *capture) Parse(ctx *parseContext, parent reflect.Value) (out []reflect.
 	start := ctx.RawCursor()
 	v, err := c.node.Parse(ctx, parent)
 	if v != nil {
-		ctx.Defer(ctx.Range(start, ctx.RawCursor()), parent, c.field, v)
+		ctx.Defer(ctx.Range(start, ctx.RawCursor()), parent, &c.field, v)
 	}
 	if err != nil {
 		return []reflect.Value{parent}, err

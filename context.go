@@ -12,7 +12,7 @@ import (
 type contextFieldSet struct {
 	tokens     []lexer.Token
 	strct      reflect.Value
-	field      structLexerField
+	field      *structLexerField
 	fieldValue []reflect.Value
 }
 
@@ -28,6 +28,8 @@ type parseContext struct {
 	symbols           map[lexer.TokenType]string
 	apply             []*contextFieldSet
 	allowTrailing     bool
+	// Spare holds the branches of this parse that were dropped, for Branch to hand out again.
+	spare *[]*parseContext
 }
 
 func newParseContext(lex *lexer.PeekingLexer, def lexer.Definition, lookahead int, caseInsensitive map[lexer.TokenType]bool) parseContext {
@@ -36,6 +38,7 @@ func newParseContext(lex *lexer.PeekingLexer, def lexer.Definition, lookahead in
 		caseInsensitive: caseInsensitive,
 		symbols:         lexer.SymbolsByRune(def),
 		lookahead:       lookahead,
+		spare:           new([]*parseContext),
 	}
 }
 
@@ -61,7 +64,7 @@ func (p *parseContext) DeepestError(err error) error {
 }
 
 // Defer adds a function to be applied once a branch has been picked.
-func (p *parseContext) Defer(tokens []lexer.Token, strct reflect.Value, field structLexerField, fieldValue []reflect.Value) {
+func (p *parseContext) Defer(tokens []lexer.Token, strct reflect.Value, field *structLexerField, fieldValue []reflect.Value) {
 	p.apply = append(p.apply, &contextFieldSet{tokens, strct, field, fieldValue})
 }
 
@@ -69,7 +72,7 @@ func (p *parseContext) Defer(tokens []lexer.Token, strct reflect.Value, field st
 // earlier ones queued for the enclosing struct.
 func (p *parseContext) ApplyFrom(start int) error {
 	for _, apply := range p.apply[start:] {
-		if err := setField(apply.tokens, apply.strct, apply.field, apply.fieldValue); err != nil {
+		if err := setField(apply.tokens, apply.strct, *apply.field, apply.fieldValue); err != nil {
 			return err
 		}
 	}
@@ -89,10 +92,24 @@ func (p *parseContext) Accept(branch *parseContext) {
 
 // Branch starts a new lookahead branch.
 func (p *parseContext) Branch() *parseContext {
-	branch := &parseContext{}
+	spare := *p.spare
+	if len(spare) == 0 {
+		branch := &parseContext{}
+		*branch = *p
+		branch.apply = nil
+		return branch
+	}
+	branch := spare[len(spare)-1]
+	*p.spare = spare[:len(spare)-1]
+	apply := branch.apply[:0]
 	*branch = *p
-	branch.apply = nil
+	branch.apply = apply
 	return branch
+}
+
+// Release gives back a branch nothing reads anymore, once accepted or dropped.
+func (p *parseContext) Release(branch *parseContext) {
+	*p.spare = append(*p.spare, branch)
 }
 
 func (p *parseContext) MaybeUpdateError(err error) {
